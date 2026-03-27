@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Mintrio Ultimate</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+
+<style>
+body { font-family: Calibri, sans-serif; }
+
+table { border-collapse: collapse; width: 100%; min-width:1600px; }
+th, td { border:1px solid #ddd; padding:6px; }
+th { background:#16a34a; color:white; cursor:move; }
+
+.calendar {
+display:grid;
+grid-template-columns: repeat(7,1fr);
+gap:8px;
+}
+.day {
+border:1px solid #ccc;
+padding:6px;
+min-height:80px;
+font-size:12px;
+}
+</style>
+</head>
+
+<body>
+
+<div style="padding:10px; display:flex; gap:10px;">
+<input id="search" placeholder="Search">
+<button onclick="addTask()">+ Add</button>
+<button onclick="toggleView()">📅 Calendar</button>
+<input type="file" accept=".xlsx,.csv" onchange="importFile(event)">
+</div>
+
+<div id="tableView">
+<table>
+<thead>
+<tr id="headerRow">
+<th draggable="true">📌</th>
+<th draggable="true">Task</th>
+<th draggable="true">Description</th>
+<th draggable="true">Update</th>
+<th draggable="true">Supplier</th>
+<th draggable="true">POC</th>
+<th draggable="true">Followup</th>
+<th draggable="true">Next Followup</th>
+<th draggable="true">Priority</th>
+<th draggable="true">Status</th>
+<th draggable="true">Start Date</th>
+<th draggable="true">Due Date</th>
+<th draggable="true">% Done</th>
+<th>🎨</th>
+<th>🔔</th>
+<th>🗑</th>
+</tr>
+</thead>
+<tbody id="body"></tbody>
+</table>
+</div>
+
+<div id="calendarView" style="display:none"></div>
+
+<script>
+
+let tasks = JSON.parse(localStorage.getItem("tasks")||"[]")
+
+function save(){ localStorage.setItem("tasks", JSON.stringify(tasks)) }
+
+function render(){
+
+let q = document.getElementById("search").value.toLowerCase()
+
+let filtered = tasks.filter(t => !t.trashed)
+.filter(t => (t.task||"").toLowerCase().includes(q))
+
+filtered.sort((a,b)=>{
+let s=t=>{
+let score=0
+if(t.pinned) score-=5
+if(t.priority==="High") score-=3
+if(t.followup==="Pending") score-=2
+return score
+}
+return s(a)-s(b)
+})
+
+let tbody = document.getElementById("body")
+tbody.innerHTML=""
+
+filtered.forEach(t=>{
+
+let row = document.createElement("tr")
+
+if(t.color) row.style.background = t.color
+
+row.innerHTML = `
+<td onclick="togglePin('${t.id}')">${t.pinned?"📌":"📍"}</td>
+
+<td contenteditable onblur="edit('${t.id}','task',this.innerText)">${t.task||""}</td>
+<td contenteditable onblur="edit('${t.id}','description',this.innerText)">${t.description||""}</td>
+<td contenteditable onblur="edit('${t.id}','update',this.innerText)">${t.update||""}</td>
+<td contenteditable onblur="edit('${t.id}','supplier',this.innerText)">${t.supplier||""}</td>
+<td contenteditable onblur="edit('${t.id}','poc',this.innerText)">${t.poc||""}</td>
+
+<td>
+<select onchange="edit('${t.id}','followup',this.value)">
+<option ${t.followup==="Done"?"selected":""}>Done</option>
+<option ${t.followup==="Pending"?"selected":""}>Pending</option>
+</select>
+</td>
+
+<td><input type="date" value="${t.nextFollowup||""}" onchange="edit('${t.id}','nextFollowup',this.value)"></td>
+
+<td>
+<select onchange="edit('${t.id}','priority',this.value)">
+<option ${t.priority==="High"?"selected":""}>High</option>
+<option ${t.priority==="Normal"?"selected":""}>Normal</option>
+<option ${t.priority==="Low"?"selected":""}>Low</option>
+</select>
+</td>
+
+<td>
+<select onchange="edit('${t.id}','status',this.value)">
+<option ${t.status==="Started"?"selected":""}>Started</option>
+<option ${t.status==="Not Started"?"selected":""}>Not Started</option>
+<option ${t.status==="Deferred"?"selected":""}>Deferred</option>
+<option ${t.status==="Completed"?"selected":""}>Completed</option>
+</select>
+</td>
+
+<td><input type="date" value="${t.startDate||""}" onchange="edit('${t.id}','startDate',this.value)"></td>
+<td><input type="date" value="${t.dueDate||""}" onchange="edit('${t.id}','dueDate',this.value)"></td>
+<td><input type="number" value="${t.percent||0}" onchange="edit('${t.id}','percent',this.value)"></td>
+
+<td><input type="color" value="${t.color||'#ffffff'}" onchange="setColor('${t.id}',this.value)"></td>
+
+<td onclick="setReminder('${t.id}')">🔔</td>
+<td onclick="trash('${t.id}')">🗑</td>
+`
+
+tbody.appendChild(row)
+
+})
+}
+
+function addTask(){
+tasks.unshift({id:Date.now().toString(), followup:"Pending", status:"Not Started"})
+save(); render()
+}
+
+function edit(id,key,val){
+let t=tasks.find(x=>x.id===id)
+t[key]=val
+save()
+}
+
+function togglePin(id){
+let t=tasks.find(x=>x.id===id)
+t.pinned=!t.pinned
+save(); render()
+}
+
+function trash(id){
+let t=tasks.find(x=>x.id===id)
+t.trashed=true
+save(); render()
+}
+
+function setColor(id,color){
+let t=tasks.find(x=>x.id===id)
+t.color=color
+save(); render()
+}
+
+/* Reminder */
+function setReminder(id){
+let min = prompt("Minutes?")
+if(!min) return
+setTimeout(()=>{
+let t=tasks.find(x=>x.id===id)
+alert("Reminder: "+t.task)
+}, min*60000)
+}
+
+/* Calendar */
+let isCalendar=false
+function toggleView(){
+isCalendar=!isCalendar
+document.getElementById("tableView").style.display=isCalendar?"none":"block"
+document.getElementById("calendarView").style.display=isCalendar?"block":"none"
+if(isCalendar) renderCalendar()
+}
+
+function renderCalendar(){
+let container=document.getElementById("calendarView")
+let date=new Date()
+let y=date.getFullYear()
+let m=date.getMonth()
+
+let days=new Date(y,m+1,0).getDate()
+
+let html='<div class="calendar">'
+for(let d=1; d<=days; d++){
+let day=`${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`
+let tasksDay=tasks.filter(t=>t.nextFollowup===day)
+
+html+=`<div class="day"><b>${d}</b>
+${tasksDay.map(t=>`<div>• ${t.task}</div>`).join("")}
+</div>`
+}
+html+='</div>'
+
+container.innerHTML=html
+}
+
+/* Auto Reminder */
+setInterval(()=>{
+let today=new Date().toISOString().split('T')[0]
+
+tasks.forEach(t=>{
+if(t.nextFollowup===today && !t.reminded){
+alert("Follow-up Today: "+t.task)
+t.reminded=true
+save()
+}
+})
+},60000)
+
+/* Import Excel */
+function importFile(e){
+const file=e.target.files[0]
+const reader=new FileReader()
+
+reader.onload=function(e){
+const data=new Uint8Array(e.target.result)
+const wb=XLSX.read(data,{type:'array'})
+const ws=wb.Sheets[wb.SheetNames[0]]
+const json=XLSX.utils.sheet_to_json(ws)
+
+json.forEach(r=>{
+tasks.push({
+id:Date.now()+Math.random(),
+task:r["Task"]||"",
+description:r["Description"]||"",
+update:r["Update"]||"",
+supplier:r["Supplier"]||"",
+poc:r["POC"]||"",
+followup:r["Followup"]||"Pending",
+nextFollowup:r["Next Followup"]||"",
+priority:r["Priority"]||"Normal",
+status:r["Status"]||"Not Started",
+startDate:r["Start Date"]||"",
+dueDate:r["Due Date"]||"",
+percent:r["% Done"]||0
+})
+})
+
+save(); render()
+alert("Imported!")
+}
+
+reader.readAsArrayBuffer(file)
+}
+
+document.getElementById("search").addEventListener("input",render)
+
+render()
+
+</script>
+
+</body>
+</html>
